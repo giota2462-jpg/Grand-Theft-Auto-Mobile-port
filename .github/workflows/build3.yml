@@ -1,0 +1,28 @@
+name: Build Race N Chase
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o RaceNChase.zip -d project
+      - name: Download js-dos (DOS emulator)
+        run: |
+          npm pack js-dos@8.3.20
+          mkdir jsdos && tar -xzf js-dos-8.3.20.tgz -C jsdos
+          mkdir -p project/app/src/main/assets/jsdos
+          cp -r jsdos/package/dist/. project/app/src/main/assets/jsdos/
+          test -f project/app/src/main/assets/jsdos/js-dos.js
+          test -d project/app/src/main/assets/jsdos/emulators
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle -p project assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RaceNChase-apk
+          path: project/app/build/outputs/apk/debug/app-debug.apk
