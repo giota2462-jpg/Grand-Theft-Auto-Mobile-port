@@ -1,0 +1,84 @@
+name: Build GTA London APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Unzip project
+        run: |
+          set -e
+          ZIP=GTA1London.zip
+          echo "Using $ZIP"
+          mkdir -p _src
+          unzip -q -o "$ZIP" -d _src
+          PROJ=$(dirname "$(find _src -name 'settings.gradle*' | head -n 1)")
+          echo "PROJ=$PWD/$PROJ" >> "$GITHUB_ENV"
+          echo "Project dir: $PROJ"
+
+      - name: Download PCSX ReARMed core (arm64)
+        run: |
+          set -e
+          mkdir -p core_dl "$PROJ/app/src/main/jniLibs/arm64-v8a"
+          curl -fL --retry 3 -o core_dl/core.zip \
+            https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/pcsx_rearmed_libretro_android.so.zip
+          unzip -o core_dl/core.zip -d core_dl
+          SO=$(find core_dl -name '*.so' | head -n 1)
+          cp "$SO" "$PROJ/app/src/main/jniLibs/arm64-v8a/libpcsx_rearmed_libretro_android.so"
+          ls -l "$PROJ/app/src/main/jniLibs/arm64-v8a/"
+
+      - name: Find latest LibretroDroid version on JitPack
+        run: |
+          V=$(curl -sf https://jitpack.io/api/builds/com.github.Swordfish90/LibretroDroid | python3 -c "
+          import sys, json, re
+          try:
+              d = json.load(sys.stdin)
+              vs = d['com.github.Swordfish90']['LibretroDroid']
+              ok = [v for v, s in vs.items() if s == 'ok' and re.fullmatch(r'\d+\.\d+\.\d+', v)]
+              ok.sort(key=lambda s: tuple(int(x) for x in s.split('.')))
+              print(ok[-1] if ok else '')
+          except Exception:
+              print('')
+          " || true)
+          if [ -z "$V" ]; then V=0.12.0; fi
+          echo "LibretroDroid version: $V"
+          echo "LDV=$V" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: gradle -p "$PROJ" assembleDebug --no-daemon --stacktrace -PlibretroDroidVersion=$LDV
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          cp "$PROJ"/app/build/outputs/apk/debug/*.apk out/GTA-London.apk
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTA-London-apk
+          path: out/GTA-London.apk
+
+      - name: Publish release (direct download link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: london-${{ github.run_number }}
+          name: Build GTA London APK ${{ github.run_number }}
+          files: out/GTA-London.apk
